@@ -1,0 +1,16 @@
+# Build artifacts
+christmas_eve
+christmas_eve.exe
+*.o
+*.out
+
+# Local save data
+save_tree.txt
+
+# Local bundled raylib build (recreated via `make setup-raylib` if system raylib is absent)
+third_party/
+
+# Redundant archives and uncompressed audio copies (the game streams the .ogg tracks)
+assets/snow_theme.zip
+assets/snow_theme/Snow Theme/*.wav
+assets/snow_theme/Snow Theme/*.flac
