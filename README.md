@@ -64,11 +64,21 @@
 </table>
 
 <details>
-  <summary>⚙️ Ver tela de Configurações de Áudio</summary>
-  <p align="center">
-    <br />
-    <img src="docs/screenshots/settings.png" alt="Menu de Configurações" width="520" />
-  </p>
+  <summary>💤 Ver cena final de ir nanar e tela de Configurações de Áudio</summary>
+  <table>
+    <tr>
+      <td align="center" width="50%">
+        <img src="docs/screenshots/sleep_ending.png" alt="Menininha nanando após o Papai Noel passar" width="100%" />
+        <br />
+        <sub>💤 <b>Hora de Nanar</b> — Só depois de enfeitar a árvore e ver o Papai Noel à meia-noite ela consegue finalmente dormir quentinha na cama.</sub>
+      </td>
+      <td align="center" width="50%">
+        <img src="docs/screenshots/settings.png" alt="Menu de Configurações" width="100%" />
+        <br />
+        <sub>⚙️ <b>Configurações</b> — Controle independente de volume para efeitos sonoros e música.</sub>
+      </td>
+    </tr>
+  </table>
 </details>
 
 ---
@@ -82,6 +92,7 @@
 | 🎄 **Estúdio de Decoração** | **6 categorias** completas: 🪩 **Bolas** (6), 🎀 **Laços** (6), ⭐ **Estrelas** (2 com encaixe magnético no topo), 🔔 **Sinos** (6), 💡 **Luzes** (6) e 🎁 **Presentes** (8). |
 | 🖌️ **Controles Intuitivos** | Arraste do menu lateral direto para os galhos **ou** clique para carimbar; máscara real da silhueta da árvore, reposicionamento, remoção com botão direito, **Desfazer (`Ctrl+Z`)**, **Limpar** e **Pronto!** com chuva de brilhos. |
 | 🕰️ **Cutscene da Meia-Noite** | Depois de enfeitar a árvore, aproxime-se do **relógio da sala ou da cozinha** para esperar até **00:00**: badaladas tocam, as luzes da casa se apagam deixando apenas as luzes natalinas piscando, e **Papai Noel passa no trenó com renas** atrás dos vidros da janela ao som de sinos de trenó! |
+| 💤 **Hora de Nanar** | Somente após enfeitar a árvore e ver o Papai Noel passar à meia-noite a menininha consegue ir **nanar na cama do quarto**, aconchegada sob o cobertor enquanto as luzes de Natal piscam pela casa. |
 | 💾 **Salvamento Automático** | Sua árvore decorada é salva automaticamente em `save_tree.txt` e restaurada na próxima vez que abrir o jogo. |
 | 🎵 **Trilha Sonora & Vitrola** | Trilha *Snow Theme* em loop com controle independente de volume de música e efeitos (`click.wav`) — e você pode interagir com a **vitrola na sala** para alternar entre a versão normal e a versão *slowed*! |
 | 🖥️ **Pixel Art Nítido** | Renderização virtual fixa em `480×408` via `RenderTexture2D` com filtro *point* (vizinho mais próximo), janela redimensionável com *letterbox* e tela cheia (`F11`). |
@@ -94,7 +105,7 @@
 | Tecla / Ação | Função |
 | :--- | :--- |
 | `W A S D` ou `Setas` | Andar pela casa |
-| `E` / `Espaço` / `Enter` | Interagir com a árvore de Natal, **relógio (esperar a meia-noite)**, vitrola, ceia, portas e objetos |
+| `E` / `Espaço` / `Enter` | Interagir com a árvore de Natal, **relógio (esperar a meia-noite)**, **cama (ir nanar após a meia-noite)**, vitrola, ceia, portas e objetos |
 | `Clique esquerdo na árvore` | Abrir o estúdio de decoração (quando estiver perto) |
 | `ESC` ou `P` | Abrir o menu de pausa |
 | `F11` ou `Alt + Enter` | Alternar tela cheia |

@@ -35,10 +35,11 @@ constexpr Rectangle BTN_UNDO          = {105, 286, 71, 18};
 constexpr Rectangle BTN_CLEAR         = {105, 308, 71, 18};
 constexpr Rectangle BTN_DONE          = {105, 330, 71, 21};
 
-// House living room tree & wall clock rects
+// House living room tree, wall clocks & bedroom bed rects
 constexpr Rectangle HOUSE_TREE_RECT          = {285, 39, 55, 64};
 constexpr Rectangle HOUSE_CLOCK_LIVING_RECT  = {412, 46, 22, 22};
 constexpr Rectangle HOUSE_CLOCK_KITCHEN_RECT = { 58, 46, 22, 22};
+constexpr Rectangle HOUSE_BED_RECT           = {396, 236, 40, 50};
 
 // Midnight prompt modal buttons
 constexpr Rectangle MIDNIGHT_PANEL_RECT = {112, 118, 256, 170};
@@ -659,12 +660,12 @@ void ChristmasGame::BuildHouseWorld() {
             InteractiveSpot::Action::TELEPORT,
             {362, 152}, Direction::UP
         },
-        // Bed
+        // Bed — unlocked for sleeping ONLY after watching the midnight Santa cutscene!
         {
-            {382, 246, 54, 48},
+            {376, 246, 60, 54},
             "[E] Cama",
-            "Só vou dormir quando a árvore estiver linda!",
-            InteractiveSpot::Action::MESSAGE,
+            "",
+            InteractiveSpot::Action::OPEN_BED,
             {0, 0}, Direction::RIGHT
         }
     };
@@ -756,7 +757,41 @@ void ChristmasGame::EndMidnightCutscene() {
     }
     sleighTrail_.clear();
     StartTransition(GameState::HOUSE_EXPLORE);
-    ShowBubble("Eu vi o Papai Noel pela janela! Feliz Natal!", 4.2f);
+    ShowBubble("Eu vi o Papai Noel pela janela! Agora já posso ir nanar no meu quarto!", 4.8f);
+}
+
+void ChristmasGame::StartSleepEnding() {
+    hasSleptOnce_ = true;
+    SaveTreeState();
+    state_ = GameState::SLEEP_ENDING;
+    sleepTime_ = 0.0f;
+    bubbleTimer_ = 0.0f;
+    sparkles_.clear();
+    PlayClick(0.86f);
+
+    savedSlowedMusicBeforeCutscene_ = useSlowedMusic_;
+    if (audioReady_ && bgmSlowed_.frameCount > 0 && !useSlowedMusic_) {
+        if (bgmNormal_.frameCount > 0) StopMusicStream(bgmNormal_);
+        useSlowedMusic_ = true;
+        PlayMusicStream(bgmSlowed_);
+    }
+}
+
+void ChristmasGame::WakeUpFromSleep(bool toTitleMenu) {
+    if (audioReady_ && !savedSlowedMusicBeforeCutscene_ && bgmNormal_.frameCount > 0) {
+        if (bgmSlowed_.frameCount > 0) StopMusicStream(bgmSlowed_);
+        useSlowedMusic_ = false;
+        PlayMusicStream(bgmNormal_);
+    }
+    if (toTitleMenu) {
+        StartTransition(GameState::TITLE_MENU);
+    } else {
+        // Wake up standing comfortably beside the bed
+        playerPos_ = {372.0f, 250.0f};
+        playerDir_ = Direction::DOWN;
+        StartTransition(GameState::HOUSE_EXPLORE);
+        ShowBubble("Bom dia! Feliz Natal!", 3.2f);
+    }
 }
 
 void ChristmasGame::StartTransition(GameState next) {
@@ -836,6 +871,7 @@ void ChristmasGame::SaveTreeState() const {
     std::ofstream out(saveFilePath_);
     if (!out.is_open()) return;
     out << "LIGHT " << activeLightIndex_ << "\n";
+    out << "MIDNIGHT " << (hasSeenMidnightOnce_ ? 1 : 0) << " " << (hasSleptOnce_ ? 1 : 0) << "\n";
     out << "PRESENTS";
     for (int i = 0; i < 8; ++i) out << " " << (presentEnabled_[i] ? 1 : 0);
     out << "\n";
@@ -859,6 +895,11 @@ void ChristmasGame::LoadTreeState() {
             int idx = -1;
             in >> idx;
             if (idx >= -1 && idx < 6) activeLightIndex_ = idx;
+        } else if (tag == "MIDNIGHT") {
+            int m = 0, s = 0;
+            in >> m >> s;
+            hasSeenMidnightOnce_ = (m != 0);
+            hasSleptOnce_ = (s != 0);
         } else if (tag == "PRESENTS") {
             for (int i = 0; i < 8; ++i) {
                 int v = 0;
@@ -983,7 +1024,8 @@ void ChristmasGame::Update(float dt, const ViewportTransform& vp) {
         Music& activeBgm = (useSlowedMusic_ && bgmSlowed_.frameCount > 0) ? bgmSlowed_ : bgmNormal_;
         if (activeBgm.frameCount > 0) {
             if (!IsMusicStreamPlaying(activeBgm)) PlayMusicStream(activeBgm);
-            SetMusicVolume(activeBgm, musicVolume_);
+            float volMul = (state_ == GameState::SLEEP_ENDING) ? 0.72f : 1.0f;
+            SetMusicVolume(activeBgm, musicVolume_ * volMul);
             UpdateMusicStream(activeBgm);
         }
     }
@@ -1032,6 +1074,7 @@ void ChristmasGame::Update(float dt, const ViewportTransform& vp) {
         case GameState::TREE_DECORATE:     UpdateTreeDecorate(dt); break;
         case GameState::MIDNIGHT_PROMPT:   UpdateMidnightPrompt(dt); break;
         case GameState::MIDNIGHT_CUTSCENE: UpdateMidnightCutscene(dt); break;
+        case GameState::SLEEP_ENDING:      UpdateSleepEnding(dt); break;
     }
 }
 
@@ -1343,6 +1386,16 @@ void ChristmasGame::UpdateHouseExplore(float dt) {
                     ShowBubble("Ainda falta enfeitar a árvore antes da meia-noite!", 3.2f);
                 }
                 break;
+            case InteractiveSpot::Action::OPEN_BED:
+                if (GetDecorationScore() < 20) {
+                    ShowBubble("Só vou nanar depois de enfeitar a árvore de Natal!", 3.4f);
+                } else if (!hasSeenMidnightOnce_) {
+                    ShowBubble("Quero esperar a meia-noite no relógio antes de ir nanar!", 3.6f);
+                } else {
+                    StartSleepEnding();
+                    return;
+                }
+                break;
             case InteractiveSpot::Action::TOGGLE_MUSIC_SPEED:
                 if (audioReady_ && bgmNormal_.frameCount > 0 && bgmSlowed_.frameCount > 0) {
                     if (useSlowedMusic_) {
@@ -1399,6 +1452,41 @@ void ChristmasGame::UpdateHouseExplore(float dt) {
                 PlayClick(0.9f);
                 ShowBubble("Preciso chegar mais perto do relógio!", 2.4f);
             }
+        } else if (CheckCollisionPointRec(vMouse_, HOUSE_BED_RECT)) {
+            bool nearBed = (activeSpotIndex_ >= 0 &&
+                            interactiveSpots_[activeSpotIndex_].action == InteractiveSpot::Action::OPEN_BED);
+            if (nearBed) {
+                if (GetDecorationScore() < 20) {
+                    PlayClick(0.9f);
+                    ShowBubble("Só vou nanar depois de enfeitar a árvore de Natal!", 3.4f);
+                } else if (!hasSeenMidnightOnce_) {
+                    PlayClick(0.9f);
+                    ShowBubble("Quero esperar a meia-noite no relógio antes de ir nanar!", 3.6f);
+                } else {
+                    StartSleepEnding();
+                }
+            } else {
+                PlayClick(0.9f);
+                ShowBubble("Preciso ir até a cama no meu quarto!", 2.4f);
+            }
+        }
+    }
+}
+
+void ChristmasGame::UpdateSleepEnding(float dt) {
+    sleepTime_ += dt;
+
+    if (sleepTime_ >= 1.4f) {
+        if (IsKeyPressed(KEY_ESCAPE)) {
+            PlayClick(0.95f);
+            WakeUpFromSleep(true);
+            return;
+        }
+        if (IsKeyPressed(KEY_E) || IsKeyPressed(KEY_SPACE) || IsKeyPressed(KEY_ENTER) ||
+            IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            PlayClick(1.0f);
+            WakeUpFromSleep(false);
+            return;
         }
     }
 }
@@ -1846,6 +1934,9 @@ void ChristmasGame::RenderCanvas() {
         case GameState::MIDNIGHT_CUTSCENE:
             DrawMidnightCutsceneCanvas();
             break;
+        case GameState::SLEEP_ENDING:
+            DrawSleepEndingCanvas();
+            break;
     }
 
     // Draw celebratory/placement sparkles on top of canvas
@@ -2004,7 +2095,123 @@ void ChristmasGame::DrawHouseExploreCanvas() {
             DrawRectangle(423, 39, 1, 5, c);
             DrawRectangle(65, 41, 5, 1, c);
             DrawRectangle(67, 39, 1, 5, c);
+        } else if (!hasSleptOnce_) {
+            // Gentle sleepy starlight cue over the bed & bedroom door so she knows she can finally nap!
+            float pulse = 0.55f + 0.45f * std::sin(globalTime_ * 4.2f);
+            Color c = Fade(Color{195, 220, 255, 255}, pulse);
+            DrawRectangle(414, 236, 5, 1, c);
+            DrawRectangle(416, 234, 1, 5, c);
+            DrawRectangle(375, 214, 5, 1, c);
+            DrawRectangle(377, 212, 1, 5, c);
         }
+    }
+}
+
+void ChristmasGame::DrawSleepEndingCanvas() {
+    // Cozy midnight lights-off house while the little girl sleeps snugly in her bed!
+    float nightFactor = Clamp(sleepTime_ / 1.2f, 0.0f, 1.0f);
+    auto lerpU8 = [](int a, int b, float t) -> unsigned char {
+        return static_cast<unsigned char>(std::round(a + (b - a) * t));
+    };
+    Color houseTint{
+        lerpU8(255, 36, nightFactor),
+        lerpU8(255, 40, nightFactor),
+        lerpU8(255, 72, nightFactor),
+        255
+    };
+
+    DrawTexture(texHouse_, 0, 0, houseTint);
+    DrawTexture(texHouseDeco_[houseDecoFrame_], 0, 0, houseTint);
+
+    // Subtle moonlight through the house windows
+    if (nightFactor > 0.1f) {
+        Color moonCore = Fade(Color{110, 155, 245, 255}, nightFactor * 0.22f);
+        Color moonEdge = Fade(Color{110, 155, 245, 255}, 0.0f);
+        DrawCircleGradient(114, 62, 32.0f, moonCore, moonEdge);
+        DrawCircleGradient(260, 62, 30.0f, moonCore, moonEdge);
+        DrawCircleGradient(402, 62, 18.0f, moonCore, moonEdge);
+    }
+
+    // Tuck the little girl snugly onto her white pillow under the red blanket!
+    // Pillow center is (416, 251); position top 22px of her front idle sprite centered on the pillow
+    float breath = (std::sin(sleepTime_ * 2.2f) > 0.2f) ? 1.0f : 0.0f;
+    Rectangle headSrc{0.0f, 0.0f, 32.0f, 22.0f};
+    Color sleeperTint{
+        lerpU8(255, 146, nightFactor),
+        lerpU8(255, 142, nightFactor),
+        lerpU8(255, 174, nightFactor),
+        255
+    };
+    DrawTextureRec(texPlayer_, headSrc, {400.0f, 234.0f}, sleeperTint);
+
+    // Exact eye pixels of Row 0 Col 0 are at sprite (13, 17..18) and (17, 17..18) -> (413, 251..252) & (417, 251..252)
+    Color skinSleep{
+        static_cast<unsigned char>(240 * sleeperTint.r / 255),
+        static_cast<unsigned char>(208 * sleeperTint.g / 255),
+        static_cast<unsigned char>(182 * sleeperTint.b / 255),
+        255
+    };
+    Color lashSleep{
+        static_cast<unsigned char>(58 * sleeperTint.r / 255),
+        static_cast<unsigned char>(34 * sleeperTint.g / 255),
+        static_cast<unsigned char>(30 * sleeperTint.b / 255),
+        255
+    };
+    // Paint over the two 1x2 open eye slits with skin tone and draw peaceful closed eyelids
+    DrawRectangle(413, 251, 1, 2, skinSleep);
+    DrawRectangle(417, 251, 1, 2, skinSleep);
+    DrawRectangle(412, 252, 2, 1, lashSleep);
+    DrawRectangle(417, 252, 2, 1, lashSleep);
+
+    // Cozy crimson blanket tucked neatly up to her chin (gently breathing!)
+    int bTop = 256 - static_cast<int>(breath);
+    Color blanketHi{
+        lerpU8(174, 62, nightFactor),
+        lerpU8(24, 14, nightFactor),
+        lerpU8(28, 28, nightFactor),
+        255
+    };
+    Color blanketMid{
+        lerpU8(146, 48, nightFactor),
+        lerpU8(14, 10, nightFactor),
+        lerpU8(18, 22, nightFactor),
+        255
+    };
+    Color blanketFold{
+        lerpU8(224, 92, nightFactor),
+        lerpU8(196, 86, nightFactor),
+        lerpU8(188, 112, nightFactor),
+        255
+    };
+    DrawRectangle(402, bTop, 28, 2, blanketFold);     // soft folded sheet trim under her chin
+    DrawRectangle(400, bTop + 2, 32, 4, blanketHi);   // upper blanket highlight
+    DrawRectangle(400, bTop + 6, 32, 278 - (bTop + 6), blanketMid);
+
+    // Warm twinkling Christmas lights glowing gently throughout the quiet house!
+    if (nightFactor > 0.05f) {
+        float blinkA = 0.65f + 0.35f * std::sin(globalTime_ * 3.8f);
+        float blinkB = 0.65f + 0.35f * std::sin(globalTime_ * 3.8f + 2.1f);
+        float candleFlicker = 0.78f + 0.22f * std::sin(globalTime_ * 9.5f);
+
+        Color treeCol = (activeLightIndex_ >= 0) ? lights_[activeLightIndex_].accentColor
+                                                 : Color{255, 224, 118, 255};
+        DrawCircleGradient(314, 74, 42.0f, Fade(treeCol, 0.34f * nightFactor * blinkA), Fade(treeCol, 0.0f));
+        DrawCircleGradient(314, 48, 20.0f, Fade(Color{255, 240, 150, 255}, 0.42f * nightFactor * blinkB), Fade(GOLD, 0.0f));
+        DrawCircleGradient(259, 114, 22.0f, Fade(Color{255, 185, 92, 255}, 0.34f * nightFactor * candleFlicker),
+                           Fade(ORANGE, 0.0f));
+        DrawCircleGradient(76, 94, 18.0f, Fade(Color{255, 130, 110, 255}, 0.24f * nightFactor * blinkA), Fade(RED, 0.0f));
+        DrawCircleGradient(128, 94, 18.0f, Fade(Color{110, 225, 255, 255}, 0.24f * nightFactor * blinkB), Fade(SKYBLUE, 0.0f));
+
+        // Cozy warm glow from the fairy lights right above her bed!
+        DrawCircleGradient(342, 214, 18.0f, Fade(Color{255, 220, 120, 255}, 0.26f * nightFactor * blinkB), Fade(GOLD, 0.0f));
+        DrawCircleGradient(416, 222, 28.0f, Fade(Color{255, 215, 138, 255}, 0.28f * nightFactor * blinkA), Fade(GOLD, 0.0f));
+
+        DrawTexture(texHouseLightsOnly_[houseDecoFrame_], 0, 0, Fade(WHITE, nightFactor));
+    }
+
+    // Soft glowing bedroom spotlight halo over her cozy bed
+    if (nightFactor > 0.2f) {
+        DrawCircleGradient(416, 256, 36.0f, Fade(Color{255, 226, 170, 255}, 0.14f * nightFactor), Fade(GOLD, 0.0f));
     }
 }
 
@@ -2578,8 +2785,48 @@ void ChristmasGame::RenderScreenOverlay(const ViewportTransform& vp) {
         case GameState::MIDNIGHT_CUTSCENE:
             DrawMidnightCutsceneOverlay(vp);
             break;
+        case GameState::SLEEP_ENDING:
+            DrawSleepEndingOverlay(vp);
+            break;
         case GameState::PAUSE_MENU:
             break;
+    }
+}
+
+void ChristmasGame::DrawSleepEndingOverlay(const ViewportTransform& vp) {
+    // Gently rising peaceful "Z", "z", "z" floating above the sleeping girl!
+    for (int i = 0; i < 3; ++i) {
+        float phase = std::fmod(sleepTime_ * 0.55f + float(i) * 0.333f, 1.0f);
+        float zx = 423.0f + std::sin(phase * 4.5f + float(i)) * 4.5f + phase * 6.0f;
+        float zy = 240.0f - phase * 26.0f;
+        float alpha = std::sin(phase * PI) * Clamp(sleepTime_ / 0.8f, 0.0f, 1.0f);
+        float zSize = 5.5f + phase * 3.5f;
+        const char* zGlyph = (i == 2) ? "Z" : "z";
+        DrawCrispText(vp, zGlyph, zx, zy, zSize, Fade(Color{225, 238, 255, 255}, alpha), true, true);
+    }
+
+    float textAlpha = Clamp((sleepTime_ - 0.8f) / 1.0f, 0.0f, 1.0f);
+    if (textAlpha > 0.01f) {
+        DrawCrispText(vp, "Boa noite... Feliz Natal!", VIRTUAL_WIDTH * 0.5f, 8.0f, 10.5f,
+                      Fade(Color{255, 236, 148, 255}, textAlpha), true, true);
+
+        // Cozy subtle narrative card on the left hallway / bottom area without covering the bedroom
+        std::string line = "A árvore está linda, o Papai Noel já passou e agora é hora de nanar.";
+        Vector2 tsz = MeasureCrispText(vp, line, 7.2f);
+        float cx = VIRTUAL_WIDTH * 0.5f;
+        float cy = 362.0f;
+        Rectangle box{
+            vp.offsetX + (cx - tsz.x * 0.5f - 8.0f) * vp.scale,
+            vp.offsetY + (cy - 3.5f) * vp.scale,
+            (tsz.x + 16.0f) * vp.scale,
+            (tsz.y + 7.0f) * vp.scale
+        };
+        DrawRectangleRounded(box, 0.38f, 6, Fade(Color{30, 18, 34, 225}, textAlpha));
+        DrawRectangleRoundedLinesEx(box, 0.38f, 6, 1.5f, Fade(Color{235, 200, 138, 225}, textAlpha));
+        DrawCrispText(vp, line, cx, cy, 7.2f, Fade(Color{252, 244, 228, 255}, textAlpha), true, false);
+
+        DrawCrispText(vp, "[E / Espaço / Clique] Acordar   |   [ESC] Menu inicial",
+                      VIRTUAL_WIDTH * 0.5f, 388.0f, 7.2f, Fade(Color{215, 225, 242, 230}, textAlpha), true, true);
     }
 }
 
@@ -2646,13 +2893,23 @@ void ChristmasGame::DrawSettingsOverlay(const ViewportTransform& vp) {
 }
 
 void ChristmasGame::DrawHouseOverlay(const ViewportTransform& vp) {
-    // Top black margin: subtle non-intrusive status bar (zero overlap on house artwork!)
+    // Top black margin: subtle non-intrusive progression hint (zero overlap on house artwork!)
     int score = GetDecorationScore();
-    std::string status = (score >= 85)
-        ? "Árvore de Natal: Pronta e brilhando!"
-        : TextFormat("Árvore de Natal: %d%% decorada", score);
-    DrawCrispText(vp, status, 50.0f, 9.0f, 8.0f,
-                  (score >= 85) ? Color{255, 232, 130, 255} : Color{235, 215, 195, 230}, false, true);
+    std::string status;
+    Color statusCol{235, 215, 195, 230};
+    if (score < 20) {
+        status = TextFormat("Árvore de Natal: %d%% decorada", score);
+    } else if (!hasSeenMidnightOnce_) {
+        status = "Árvore pronta! Vá até o relógio esperar a meia-noite";
+        statusCol = Color{255, 232, 130, 255};
+    } else if (!hasSleptOnce_) {
+        status = "Papai Noel passou! Agora já dá para ir nanar no quarto";
+        statusCol = Color{198, 226, 255, 255};
+    } else {
+        status = "Feliz Natal! Casa pronta para explorar e enfeitar";
+        statusCol = Color{255, 232, 130, 255};
+    }
+    DrawCrispText(vp, status, 50.0f, 9.0f, 7.8f, statusCol, false, true);
 
     DrawCrispText(vp, "[WASD / Setas] Andar   [E] Interagir   [ESC] Pausa",
                   VIRTUAL_WIDTH * 0.5f, 388.0f, 7.5f, Color{220, 205, 190, 225}, true, true);
@@ -2660,9 +2917,15 @@ void ChristmasGame::DrawHouseOverlay(const ViewportTransform& vp) {
     // Floating interaction prompt above active spot
     if (activeSpotIndex_ >= 0) {
         const auto& spot = interactiveSpots_[activeSpotIndex_];
+        std::string promptText = spot.prompt;
+        if (spot.action == InteractiveSpot::Action::OPEN_BED && hasSeenMidnightOnce_) {
+            promptText = "[E] Ir nanar";
+        } else if (spot.action == InteractiveSpot::Action::OPEN_CLOCK && score >= 20) {
+            promptText = "[E] Esperar meia-noite";
+        }
         float px = playerPos_.x + 16.0f;
         float py = playerPos_.y - 14.0f + std::sin(globalTime_ * 5.0f) * 1.5f;
-        Vector2 tsz = MeasureCrispText(vp, spot.prompt, 7.5f);
+        Vector2 tsz = MeasureCrispText(vp, promptText, 7.5f);
         px = Clamp(px, tsz.x * 0.5f + 8.0f, VIRTUAL_WIDTH - tsz.x * 0.5f - 8.0f);
         py = std::max(28.0f, py);
 
@@ -2674,7 +2937,7 @@ void ChristmasGame::DrawHouseOverlay(const ViewportTransform& vp) {
         };
         DrawRectangleRounded(pill, 0.35f, 6, Color{24, 18, 28, 215});
         DrawRectangleRoundedLinesEx(pill, 0.35f, 6, 1.5f, Color{255, 224, 130, 235});
-        DrawCrispText(vp, spot.prompt, px, py, 7.5f, Color{255, 244, 205, 255}, true, false);
+        DrawCrispText(vp, promptText, px, py, 7.5f, Color{255, 244, 205, 255}, true, false);
     }
 
     // Speech bubble when inspecting cozy objects in the house
@@ -2775,6 +3038,15 @@ void ChristmasGame::SetCutsceneTimeForVerify(float t) {
                                     Color{255, 236, 145, 230}, (i % 3 == 0)});
         }
     }
+}
+
+void ChristmasGame::SetSleepTimeForVerify(float t) {
+    state_ = GameState::SLEEP_ENDING;
+    fadeAlpha_ = 0.0f;
+    hasPendingTransition_ = false;
+    hasSeenMidnightOnce_ = true;
+    sleepTime_ = t;
+    houseDecoFrame_ = 2;
 }
 
 void ChristmasGame::PopulateSampleTreeForVerify() {

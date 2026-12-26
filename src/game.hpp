@@ -17,7 +17,8 @@ enum class GameState {
     PAUSE_MENU,
     SETTINGS,
     MIDNIGHT_PROMPT,
-    MIDNIGHT_CUTSCENE
+    MIDNIGHT_CUTSCENE,
+    SLEEP_ENDING
 };
 
 enum class Direction {
@@ -68,6 +69,7 @@ struct InteractiveSpot {
         MESSAGE,
         OPEN_TREE,
         OPEN_CLOCK,
+        OPEN_BED,
         TOGGLE_MUSIC_SPEED,
         TELEPORT
     } action;
@@ -116,6 +118,7 @@ public:
     void PopulateSampleTreeForVerify();
     void SetCategoryForVerify(DecoCategory cat) { activeCategory_ = cat; }
     void SetCutsceneTimeForVerify(float t);
+    void SetSleepTimeForVerify(float t);
 
 private:
     std::string assetBase_;
@@ -245,7 +248,9 @@ private:
     bool cutsceneLightsClicked_ = false;
     bool cutsceneSleighBellsPlayed_ = false;
     bool hasSeenMidnightOnce_ = false;
+    bool hasSleptOnce_ = false;
     bool savedSlowedMusicBeforeCutscene_ = false;
+    float sleepTime_ = 0.0f;
 
     // Cached mouse position in virtual coordinates
     Vector2 vMouse_{0, 0};
@@ -268,6 +273,8 @@ private:
     void PlaySleighBells();
     void StartMidnightCutscene();
     void EndMidnightCutscene();
+    void StartSleepEnding();
+    void WakeUpFromSleep(bool toTitleMenu);
     void StartTransition(GameState next);
     void ShowBubble(const std::string& text, float duration = 2.8f);
     void ShowEditorToast(const std::string& text, float duration = 2.0f);
@@ -286,6 +293,7 @@ private:
     void UpdateTreeDecorate(float dt);
     void UpdateMidnightPrompt(float dt);
     void UpdateMidnightCutscene(float dt);
+    void UpdateSleepEnding(float dt);
     void UpdateParticles(float dt);
 
     // Render per state (virtual 480x408 canvas)
@@ -296,6 +304,7 @@ private:
     void DrawTreeDecorateCanvas();
     void DrawMidnightPromptCanvas();
     void DrawMidnightCutsceneCanvas();
+    void DrawSleepEndingCanvas();
     void DrawSantaSleighPixelArt(Vector2 pos, float animTime) const;
 
     // Render screen-space crisp typography overlays
@@ -305,6 +314,7 @@ private:
     void DrawTitleOverlay(const ViewportTransform& vp);
     void DrawMidnightPromptOverlay(const ViewportTransform& vp);
     void DrawMidnightCutsceneOverlay(const ViewportTransform& vp);
+    void DrawSleepEndingOverlay(const ViewportTransform& vp);
 
     // Collision & ornament helpers
     Rectangle GetPlayerFootRect(Vector2 pos) const;

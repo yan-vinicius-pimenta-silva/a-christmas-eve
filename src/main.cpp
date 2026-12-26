@@ -131,6 +131,9 @@ int main(int argc, char** argv) {
         game.SetCutsceneTimeForVerify(13.8f);
         snap("11_cutscene_finale.png");
 
+        game.SetSleepTimeForVerify(2.6f);
+        snap("12_sleep_ending.png");
+
         UnloadRenderTexture(shotTarget);
         game.Unload();
         UnloadRenderTexture(canvas);
