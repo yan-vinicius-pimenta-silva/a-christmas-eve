@@ -73,20 +73,27 @@ int main(int argc, char** argv) {
 
     if (!verifyDir.empty()) {
         std::filesystem::create_directories(verifyDir);
-        // Warm up Wayland surface configure & print window metrics
-        for (int i = 0; i < 6; ++i) {
-            ViewportTransform vp = ComputeViewport(GetScreenWidth(), GetScreenHeight());
-            renderOneFrame(vp);
-        }
-        std::cout << "VERIFY METRICS: screen=" << GetScreenWidth() << "x" << GetScreenHeight()
-                  << " render=" << GetRenderWidth() << "x" << GetRenderHeight()
-                  << " dpi=" << GetWindowScaleDPI().x << "x" << GetWindowScaleDPI().y << "\n";
+        const int outW = VIRTUAL_WIDTH * 2;
+        const int outH = VIRTUAL_HEIGHT * 2;
+        RenderTexture2D shotTarget = LoadRenderTexture(outW, outH);
+        ViewportTransform vp = ComputeViewport(outW, outH);
 
         auto snap = [&](const std::string& filename) {
-            ViewportTransform vp = ComputeViewport(GetScreenWidth(), GetScreenHeight());
-            renderOneFrame(vp);
-            renderOneFrame(vp);
-            TakeScreenshot((verifyDir + "/" + filename).c_str());
+            BeginTextureMode(canvas);
+            game.RenderCanvas();
+            EndTextureMode();
+
+            BeginTextureMode(shotTarget);
+            ClearBackground(Color{14, 8, 12, 255});
+            Rectangle src{0.0f, 0.0f, float(VIRTUAL_WIDTH), -float(VIRTUAL_HEIGHT)};
+            DrawTexturePro(canvas.texture, src, vp.destRect, {0.0f, 0.0f}, 0.0f, WHITE);
+            game.RenderScreenOverlay(vp);
+            EndTextureMode();
+
+            Image img = LoadImageFromTexture(shotTarget.texture);
+            ImageFlipVertical(&img);
+            ExportImage(img, (verifyDir + "/" + filename).c_str());
+            UnloadImage(img);
         };
 
         game.SetStateForVerify(GameState::TITLE_MENU);
@@ -112,6 +119,19 @@ int main(int argc, char** argv) {
         game.SetStateForVerify(GameState::PAUSE_MENU);
         snap("05_pause.png");
 
+        game.SetStateForVerify(GameState::MIDNIGHT_PROMPT);
+        snap("08_midnight_prompt.png");
+
+        game.SetCutsceneTimeForVerify(3.8f);
+        snap("09_cutscene_house_dark.png");
+
+        game.SetCutsceneTimeForVerify(9.8f);
+        snap("10_cutscene_santa_window.png");
+
+        game.SetCutsceneTimeForVerify(13.8f);
+        snap("11_cutscene_finale.png");
+
+        UnloadRenderTexture(shotTarget);
         game.Unload();
         UnloadRenderTexture(canvas);
         CloseWindow();

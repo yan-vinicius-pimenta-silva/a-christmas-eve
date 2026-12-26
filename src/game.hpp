@@ -15,7 +15,9 @@ enum class GameState {
     HOUSE_EXPLORE,
     TREE_DECORATE,
     PAUSE_MENU,
-    SETTINGS
+    SETTINGS,
+    MIDNIGHT_PROMPT,
+    MIDNIGHT_CUTSCENE
 };
 
 enum class Direction {
@@ -65,6 +67,7 @@ struct InteractiveSpot {
     enum class Action {
         MESSAGE,
         OPEN_TREE,
+        OPEN_CLOCK,
         TOGGLE_MUSIC_SPEED,
         TELEPORT
     } action;
@@ -112,6 +115,7 @@ public:
     void SetStateForVerify(GameState state);
     void PopulateSampleTreeForVerify();
     void SetCategoryForVerify(DecoCategory cat) { activeCategory_ = cat; }
+    void SetCutsceneTimeForVerify(float t);
 
 private:
     std::string assetBase_;
@@ -134,6 +138,8 @@ private:
 
     // Audio
     Sound clickSfx_{};
+    Sound clockChimeSfx_{};
+    Sound sleighBellsSfx_{};
     Music bgmNormal_{};
     Music bgmSlowed_{};
     bool useSlowedMusic_ = false;
@@ -154,11 +160,13 @@ private:
 
     Texture2D texHouse_{};
     std::array<Texture2D, 4> texHouseDeco_{};
+    std::array<Texture2D, 4> texHouseLightsOnly_{};
     Texture2D texPlayer_{};
 
     // Textures — Tree Editor
     Texture2D texModalFrame_{};
     Texture2D texTreeRoom_{};
+    Texture2D texTreeRoomWindowCutout_{};
     Texture2D texSidebar_{};
     Texture2D texBolas_{};
     Texture2D texLacos_{};
@@ -227,6 +235,17 @@ private:
     // Ambient & effect particles (in virtual 480x408 coordinates)
     std::vector<Particle> titleSnow_;
     std::vector<Particle> sparkles_;
+    std::vector<Particle> windowSnow_;
+    std::vector<Particle> sleighTrail_;
+
+    // Midnight prompt & cutscene state
+    int midnightPromptFocus_ = 0;
+    float cutsceneTime_ = 0.0f;
+    int cutsceneChimesPlayed_ = 0;
+    bool cutsceneLightsClicked_ = false;
+    bool cutsceneSleighBellsPlayed_ = false;
+    bool hasSeenMidnightOnce_ = false;
+    bool savedSlowedMusicBeforeCutscene_ = false;
 
     // Cached mouse position in virtual coordinates
     Vector2 vMouse_{0, 0};
@@ -236,11 +255,19 @@ private:
     void BuildHouseWorld();
     void BuildOrnamentRects();
     void BuildTreeMaskFromImage(const Image& img);
+    void BuildWindowCutoutFromImage(const Image& img);
+    void BuildHouseLightsOnlyTexture(int frameIdx, const Image& img);
+    void BuildProceduralSounds();
     void ExtractLightBulbs(LightAsset& light, const Image& img);
     void InitTitleSnow();
+    void InitWindowSnow();
 
     // Gameplay helpers
     void PlayClick(float pitch = 1.0f);
+    void PlayClockChime(float pitch = 1.0f);
+    void PlaySleighBells();
+    void StartMidnightCutscene();
+    void EndMidnightCutscene();
     void StartTransition(GameState next);
     void ShowBubble(const std::string& text, float duration = 2.8f);
     void ShowEditorToast(const std::string& text, float duration = 2.0f);
@@ -257,6 +284,8 @@ private:
     void UpdatePauseMenu(float dt);
     void UpdateHouseExplore(float dt);
     void UpdateTreeDecorate(float dt);
+    void UpdateMidnightPrompt(float dt);
+    void UpdateMidnightCutscene(float dt);
     void UpdateParticles(float dt);
 
     // Render per state (virtual 480x408 canvas)
@@ -265,12 +294,17 @@ private:
     void DrawPauseMenuCanvas();
     void DrawHouseExploreCanvas();
     void DrawTreeDecorateCanvas();
+    void DrawMidnightPromptCanvas();
+    void DrawMidnightCutsceneCanvas();
+    void DrawSantaSleighPixelArt(Vector2 pos, float animTime) const;
 
     // Render screen-space crisp typography overlays
     void DrawHouseOverlay(const ViewportTransform& vp);
     void DrawTreeOverlay(const ViewportTransform& vp);
     void DrawSettingsOverlay(const ViewportTransform& vp);
     void DrawTitleOverlay(const ViewportTransform& vp);
+    void DrawMidnightPromptOverlay(const ViewportTransform& vp);
+    void DrawMidnightCutsceneOverlay(const ViewportTransform& vp);
 
     // Collision & ornament helpers
     Rectangle GetPlayerFootRect(Vector2 pos) const;

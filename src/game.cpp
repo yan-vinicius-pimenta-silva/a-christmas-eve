@@ -35,8 +35,15 @@ constexpr Rectangle BTN_UNDO          = {105, 286, 71, 18};
 constexpr Rectangle BTN_CLEAR         = {105, 308, 71, 18};
 constexpr Rectangle BTN_DONE          = {105, 330, 71, 21};
 
-// House living room tree rect for ambient sparkle sync & direct click
-constexpr Rectangle HOUSE_TREE_RECT   = {285, 39, 55, 64};
+// House living room tree & wall clock rects
+constexpr Rectangle HOUSE_TREE_RECT          = {285, 39, 55, 64};
+constexpr Rectangle HOUSE_CLOCK_LIVING_RECT  = {412, 46, 22, 22};
+constexpr Rectangle HOUSE_CLOCK_KITCHEN_RECT = { 58, 46, 22, 22};
+
+// Midnight prompt modal buttons
+constexpr Rectangle MIDNIGHT_PANEL_RECT = {112, 118, 256, 170};
+constexpr Rectangle MIDNIGHT_BTN_YES    = {128, 240, 112, 28};
+constexpr Rectangle MIDNIGHT_BTN_NO     = {248, 240, 104, 28};
 
 const char* CategoryDisplayName(DecoCategory cat) {
     switch (cat) {
@@ -112,6 +119,7 @@ bool ChristmasGame::Init(const std::string& assetBasePath) {
             bgmSlowed_.looping = true;
             SetMusicVolume(bgmSlowed_, musicVolume_);
         }
+        BuildProceduralSounds();
     }
 
     // Load Menu & UI textures
@@ -122,12 +130,23 @@ bool ChristmasGame::Init(const std::string& assetBasePath) {
     texConfigBars_  = LoadPixelTexture(AssetPath("decorações_/202-71ad.png"));
     texConfigIcons_ = LoadPixelTexture(AssetPath("decorações_/202-71c0.png"));
 
-    // Load House & Character textures
+    // Load House & Character textures (plus lights-only glow masks for midnight cutscene)
     texHouse_ = LoadPixelTexture(AssetPath("casa com moveis.png"));
-    texHouseDeco_[0] = LoadPixelTexture(AssetPath("decorações_/32_00.png"));
-    texHouseDeco_[1] = LoadPixelTexture(AssetPath("decorações_/32_01.png"));
-    texHouseDeco_[2] = LoadPixelTexture(AssetPath("decorações_/32_02.png"));
-    texHouseDeco_[3] = LoadPixelTexture(AssetPath("decorações_/32_03.png"));
+    const char* houseDecoFiles[4] = {
+        "decorações_/32_00.png",
+        "decorações_/32_01.png",
+        "decorações_/32_02.png",
+        "decorações_/32_03.png"
+    };
+    for (int i = 0; i < 4; ++i) {
+        Image dimg = LoadImage(AssetPath(houseDecoFiles[i]).c_str());
+        if (dimg.data != nullptr) {
+            texHouseDeco_[i] = LoadTextureFromImage(dimg);
+            SetTextureFilter(texHouseDeco_[i], TEXTURE_FILTER_POINT);
+            BuildHouseLightsOnlyTexture(i, dimg);
+            UnloadImage(dimg);
+        }
+    }
     texPlayer_ = LoadPixelTexture(AssetPath("personagem.png"));
 
     // Load Tree Editor textures
@@ -138,10 +157,11 @@ bool ChristmasGame::Init(const std::string& assetBasePath) {
     texEstrelas_   = LoadPixelTexture(AssetPath("decorações_/estrelas.png"));
     texSinos_      = LoadPixelTexture(AssetPath("decorações_/sinos.png"));
 
-    // Load arvore.png via Image so we can build exact tree foliage mask
+    // Load arvore.png via Image so we can build exact tree foliage mask AND window cutout
     Image treeImg = LoadImage(AssetPath("decorações_/arvore.png").c_str());
     if (treeImg.data != nullptr) {
         BuildTreeMaskFromImage(treeImg);
+        BuildWindowCutoutFromImage(treeImg);
         texTreeRoom_ = LoadTextureFromImage(treeImg);
         SetTextureFilter(texTreeRoom_, TEXTURE_FILTER_POINT);
         UnloadImage(treeImg);
@@ -207,6 +227,7 @@ bool ChristmasGame::Init(const std::string& assetBasePath) {
     BuildOrnamentRects();
     BuildHouseWorld();
     InitTitleSnow();
+    InitWindowSnow();
     LoadTreeState();
 
     loaded_ = (texHouse_.id != 0 && texTreeRoom_.id != 0 && texPlayer_.id != 0);
@@ -227,9 +248,11 @@ void ChristmasGame::Unload() {
     safeUnloadTex(texConfigIcons_);
     safeUnloadTex(texHouse_);
     for (auto& t : texHouseDeco_) safeUnloadTex(t);
+    for (auto& t : texHouseLightsOnly_) safeUnloadTex(t);
     safeUnloadTex(texPlayer_);
     safeUnloadTex(texModalFrame_);
     safeUnloadTex(texTreeRoom_);
+    safeUnloadTex(texTreeRoomWindowCutout_);
     safeUnloadTex(texSidebar_);
     safeUnloadTex(texBolas_);
     safeUnloadTex(texLacos_);
@@ -245,6 +268,8 @@ void ChristmasGame::Unload() {
 
     if (audioReady_) {
         if (clickSfx_.frameCount > 0) UnloadSound(clickSfx_);
+        if (clockChimeSfx_.frameCount > 0) UnloadSound(clockChimeSfx_);
+        if (sleighBellsSfx_.frameCount > 0) UnloadSound(sleighBellsSfx_);
         if (bgmNormal_.frameCount > 0) UnloadMusicStream(bgmNormal_);
         if (bgmSlowed_.frameCount > 0) UnloadMusicStream(bgmSlowed_);
         CloseAudioDevice();
@@ -332,6 +357,134 @@ void ChristmasGame::BuildTreeMaskFromImage(const Image& img) {
             float d = Vector2Distance({float(x), float(y)}, TREETOP_SNAP);
             if (d <= 24.0f) treeMask_[y * VIRTUAL_WIDTH + x] = 1;
         }
+    }
+}
+
+void ChristmasGame::BuildWindowCutoutFromImage(const Image& img) {
+    Image cut = ImageCopy(img);
+    ImageFormat(&cut, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+    Color* pixels = static_cast<Color*>(cut.data);
+    if (pixels) {
+        for (int y = 88; y < 214 && y < cut.height; ++y) {
+            for (int x = 54; x < 165 && x < cut.width; ++x) {
+                Color& c = pixels[y * cut.width + x];
+                // Exact cool grey-blue window glass pane pixels in arvore.png
+                if (c.a > 200 && int(c.b) >= int(c.r) - 4 && c.r < 95 && c.g < 95 && c.b >= 50) {
+                    c = {0, 0, 0, 0};
+                }
+            }
+        }
+    }
+    texTreeRoomWindowCutout_ = LoadTextureFromImage(cut);
+    SetTextureFilter(texTreeRoomWindowCutout_, TEXTURE_FILTER_POINT);
+    UnloadImage(cut);
+}
+
+void ChristmasGame::BuildHouseLightsOnlyTexture(int frameIdx, const Image& img) {
+    Image glow = ImageCopy(img);
+    ImageFormat(&glow, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+    Color* pixels = static_cast<Color*>(glow.data);
+    if (pixels) {
+        for (int y = 0; y < glow.height; ++y) {
+            for (int x = 0; x < glow.width; ++x) {
+                Color& c = pixels[y * glow.width + x];
+                if (c.a < 25) {
+                    c = {0, 0, 0, 0};
+                    continue;
+                }
+                bool inKitchenLights = (x >= 54 && x <= 152 && y >= 82 && y <= 106);
+                bool inTree          = (x >= 296 && x <= 342 && y >= 38 && y <= 102);
+                bool inCandles       = (x >= 246 && x <= 272 && y >= 104 && y <= 122);
+                bool inBedroomLights = (x >= 318 && x <= 438 && y >= 200 && y <= 226);
+                bool inSnowglobe     = (x >= 132 && x <= 148 && y >= 72 && y <= 86);
+
+                int sum = int(c.r) + int(c.g) + int(c.b);
+                bool keep = false;
+                if (inKitchenLights || inBedroomLights) {
+                    keep = (sum > 230 || c.a < 220); // bulbs + soft additive glow halo on frame 2
+                } else if (inTree) {
+                    bool isStar = (y <= 56 && sum > 260);
+                    bool isBulb = (sum > 340) || (c.r > 195 && c.g > 150) || (c.r > 185 && c.g < 100 && c.b < 100);
+                    keep = isStar || isBulb;
+                } else if (inCandles) {
+                    keep = (sum > 280);
+                } else if (inSnowglobe) {
+                    keep = (c.b > 110 && c.g > 110);
+                }
+
+                if (!keep) {
+                    c = {0, 0, 0, 0};
+                }
+            }
+        }
+    }
+    texHouseLightsOnly_[frameIdx] = LoadTextureFromImage(glow);
+    SetTextureFilter(texHouseLightsOnly_[frameIdx], TEXTURE_FILTER_POINT);
+    UnloadImage(glow);
+}
+
+void ChristmasGame::BuildProceduralSounds() {
+    const int sampleRate = 44100;
+
+    // 1. Warm grandfather clock midnight bell chime (1.5s)
+    {
+        const int frames = static_cast<int>(sampleRate * 1.5f);
+        auto* data = static_cast<short*>(MemAlloc(frames * sizeof(short)));
+        for (int i = 0; i < frames; ++i) {
+            float t = float(i) / float(sampleRate);
+            float attack = std::min(1.0f, t / 0.012f);
+            float env1 = std::exp(-t * 2.4f);
+            float env2 = std::exp(-t * 4.2f);
+            float env3 = std::exp(-t * 7.5f);
+            float s = 0.55f * env1 * std::sin(2.0f * PI * 246.94f * t)   // B3 warm body
+                    + 0.28f * env2 * std::sin(2.0f * PI * 493.88f * t)   // B4 octave
+                    + 0.14f * env3 * std::sin(2.0f * PI * 740.82f * t)   // F#5 harmonic
+                    + 0.08f * env3 * std::sin(2.0f * PI * 1234.7f * t);  // chime shimmer
+            float val = Clamp(s * attack * 0.55f, -1.0f, 1.0f);
+            data[i] = static_cast<short>(val * 32000.0f);
+        }
+        Wave w{};
+        w.frameCount = frames;
+        w.sampleRate = sampleRate;
+        w.sampleSize = 16;
+        w.channels = 1;
+        w.data = data;
+        clockChimeSfx_ = LoadSoundFromWave(w);
+        UnloadWave(w);
+    }
+
+    // 2. Delicate sparkling sleigh bells jingling past the window (3.2s)
+    {
+        const int frames = static_cast<int>(sampleRate * 3.2f);
+        auto* data = static_cast<short*>(MemAlloc(frames * sizeof(short)));
+        unsigned int rng = 24122026u;
+        auto nextNoise = [&rng]() -> float {
+            rng = rng * 1664525u + 1013904223u;
+            return (float(rng & 0xFFFFu) / 32768.0f) - 1.0f;
+        };
+        for (int i = 0; i < frames; ++i) {
+            float t = float(i) / float(sampleRate);
+            float fadeIn = Clamp(t / 0.55f, 0.0f, 1.0f);
+            float fadeOut = Clamp((3.2f - t) / 0.85f, 0.0f, 1.0f);
+            // Rhythmic reindeer gallop jingle pulse (~4.2 Hz)
+            float pulse = 0.45f + 0.55f * std::pow(std::max(0.0f, std::sin(2.0f * PI * 4.2f * t)), 3.0f);
+            float bells = 0.34f * std::sin(2.0f * PI * 2637.0f * t)
+                        + 0.26f * std::sin(2.0f * PI * 3136.0f * t)
+                        + 0.22f * std::sin(2.0f * PI * 3951.0f * t)
+                        + 0.18f * std::sin(2.0f * PI * 4698.6f * t)
+                        + 0.12f * std::sin(2.0f * PI * 5274.0f * t);
+            float shimmer = bells + 0.10f * nextNoise() * pulse;
+            float val = Clamp(shimmer * pulse * fadeIn * fadeOut * 0.28f, -1.0f, 1.0f);
+            data[i] = static_cast<short>(val * 32000.0f);
+        }
+        Wave w{};
+        w.frameCount = frames;
+        w.sampleRate = sampleRate;
+        w.sampleSize = 16;
+        w.channels = 1;
+        w.data = data;
+        sleighBellsSfx_ = LoadSoundFromWave(w);
+        UnloadWave(w);
     }
 }
 
@@ -450,12 +603,20 @@ void ChristmasGame::BuildHouseWorld() {
             InteractiveSpot::Action::MESSAGE,
             {0, 0}, Direction::DOWN
         },
-        // Aquarium
+        // Living room wall clock (right above aquarium & side table, steps from the tree!)
         {
-            {396, 96, 38, 22},
-            "[E] Aquário",
-            "Feliz Natal, peixinho!",
-            InteractiveSpot::Action::MESSAGE,
+            {386, 94, 38, 28},
+            "[E] Relógio",
+            "",
+            InteractiveSpot::Action::OPEN_CLOCK,
+            {0, 0}, Direction::UP
+        },
+        // Kitchen wall clock (above stove)
+        {
+            {54, 98, 36, 22},
+            "[E] Relógio",
+            "",
+            InteractiveSpot::Action::OPEN_CLOCK,
             {0, 0}, Direction::UP
         },
         // Kitchen side -> Enter Bathroom
@@ -524,11 +685,78 @@ void ChristmasGame::InitTitleSnow() {
     }
 }
 
+void ChristmasGame::InitWindowSnow() {
+    windowSnow_.clear();
+    for (int i = 0; i < 28; ++i) {
+        Particle p{};
+        p.pos = {float(GetRandomValue(74, 158)), float(GetRandomValue(96, 212))};
+        p.vel = {float(GetRandomValue(-10, -4)), float(GetRandomValue(10, 22))};
+        p.size = (i % 4 == 0) ? 2.0f : 1.0f;
+        p.maxLife = float(GetRandomValue(20, 60)) * 0.1f;
+        p.life = p.maxLife;
+        p.starShape = false;
+        p.color = Color{230, 244, 255, static_cast<unsigned char>(GetRandomValue(150, 235))};
+        windowSnow_.push_back(p);
+    }
+}
+
 void ChristmasGame::PlayClick(float pitch) {
     if (!audioReady_ || clickSfx_.frameCount == 0) return;
     SetSoundPitch(clickSfx_, pitch);
     SetSoundVolume(clickSfx_, sfxVolume_);
     PlaySound(clickSfx_);
+}
+
+void ChristmasGame::PlayClockChime(float pitch) {
+    if (!audioReady_ || clockChimeSfx_.frameCount == 0) return;
+    SetSoundPitch(clockChimeSfx_, pitch);
+    SetSoundVolume(clockChimeSfx_, sfxVolume_ * 0.9f);
+    PlaySound(clockChimeSfx_);
+}
+
+void ChristmasGame::PlaySleighBells() {
+    if (!audioReady_ || sleighBellsSfx_.frameCount == 0) return;
+    SetSoundVolume(sleighBellsSfx_, sfxVolume_ * 0.85f);
+    PlaySound(sleighBellsSfx_);
+}
+
+void ChristmasGame::StartMidnightCutscene() {
+    SaveTreeState();
+    state_ = GameState::MIDNIGHT_CUTSCENE;
+    cutsceneTime_ = 0.0f;
+    cutsceneChimesPlayed_ = 0;
+    cutsceneLightsClicked_ = false;
+    cutsceneSleighBellsPlayed_ = false;
+    hasSeenMidnightOnce_ = true;
+    sleighTrail_.clear();
+    sparkles_.clear();
+    bubbleTimer_ = 0.0f;
+
+    // Position girl looking warmly up at the tree & living room
+    playerPos_ = {300.0f, 114.0f};
+    playerDir_ = Direction::UP;
+    playerAnimStep_ = 0;
+
+    savedSlowedMusicBeforeCutscene_ = useSlowedMusic_;
+    if (audioReady_ && bgmSlowed_.frameCount > 0 && !useSlowedMusic_) {
+        if (bgmNormal_.frameCount > 0) StopMusicStream(bgmNormal_);
+        useSlowedMusic_ = true;
+        PlayMusicStream(bgmSlowed_);
+    }
+}
+
+void ChristmasGame::EndMidnightCutscene() {
+    if (audioReady_ && sleighBellsSfx_.frameCount > 0 && IsSoundPlaying(sleighBellsSfx_)) {
+        StopSound(sleighBellsSfx_);
+    }
+    if (audioReady_ && !savedSlowedMusicBeforeCutscene_ && bgmNormal_.frameCount > 0) {
+        if (bgmSlowed_.frameCount > 0) StopMusicStream(bgmSlowed_);
+        useSlowedMusic_ = false;
+        PlayMusicStream(bgmNormal_);
+    }
+    sleighTrail_.clear();
+    StartTransition(GameState::HOUSE_EXPLORE);
+    ShowBubble("Eu vi o Papai Noel pela janela! Feliz Natal!", 4.2f);
 }
 
 void ChristmasGame::StartTransition(GameState next) {
@@ -797,11 +1025,13 @@ void ChristmasGame::Update(float dt, const ViewportTransform& vp) {
     UpdateParticles(dt);
 
     switch (state_) {
-        case GameState::TITLE_MENU:    UpdateTitleMenu(dt); break;
-        case GameState::SETTINGS:      UpdateSettings(dt); break;
-        case GameState::PAUSE_MENU:    UpdatePauseMenu(dt); break;
-        case GameState::HOUSE_EXPLORE: UpdateHouseExplore(dt); break;
-        case GameState::TREE_DECORATE: UpdateTreeDecorate(dt); break;
+        case GameState::TITLE_MENU:        UpdateTitleMenu(dt); break;
+        case GameState::SETTINGS:          UpdateSettings(dt); break;
+        case GameState::PAUSE_MENU:        UpdatePauseMenu(dt); break;
+        case GameState::HOUSE_EXPLORE:     UpdateHouseExplore(dt); break;
+        case GameState::TREE_DECORATE:     UpdateTreeDecorate(dt); break;
+        case GameState::MIDNIGHT_PROMPT:   UpdateMidnightPrompt(dt); break;
+        case GameState::MIDNIGHT_CUTSCENE: UpdateMidnightCutscene(dt); break;
     }
 }
 
@@ -838,6 +1068,25 @@ void ChristmasGame::UpdateParticles(float dt) {
             presentPopAnim_[i] = std::min(1.0f, presentPopAnim_[i] + dt * 4.5f);
         }
     }
+
+    // Update outdoor window snow & Santa's magic stardust trail
+    for (auto& w : windowSnow_) {
+        w.pos.x += (w.vel.x + std::sin(globalTime_ * 1.8f + w.maxLife) * 3.0f) * dt;
+        w.pos.y += w.vel.y * dt;
+        if (w.pos.y > 214.0f) {
+            w.pos.y = 96.0f;
+            w.pos.x = float(GetRandomValue(78, 162));
+        }
+        if (w.pos.x < 72.0f) w.pos.x = 160.0f;
+    }
+    for (auto& t : sleighTrail_) {
+        t.pos = Vector2Add(t.pos, Vector2Scale(t.vel, dt));
+        t.life -= dt;
+    }
+    sleighTrail_.erase(
+        std::remove_if(sleighTrail_.begin(), sleighTrail_.end(), [](const Particle& p) { return p.life <= 0.0f; }),
+        sleighTrail_.end()
+    );
 
     if (bubbleTimer_ > 0.0f) bubbleTimer_ = std::max(0.0f, bubbleTimer_ - dt);
     if (editorToastTimer_ > 0.0f) editorToastTimer_ = std::max(0.0f, editorToastTimer_ - dt);
@@ -1084,6 +1333,16 @@ void ChristmasGame::UpdateHouseExplore(float dt) {
                 bubbleTimer_ = 0.0f;
                 state_ = GameState::TREE_DECORATE;
                 return;
+            case InteractiveSpot::Action::OPEN_CLOCK:
+                if (GetDecorationScore() >= 20) {
+                    midnightPromptFocus_ = 0;
+                    bubbleTimer_ = 0.0f;
+                    state_ = GameState::MIDNIGHT_PROMPT;
+                    return;
+                } else {
+                    ShowBubble("Ainda falta enfeitar a árvore antes da meia-noite!", 3.2f);
+                }
+                break;
             case InteractiveSpot::Action::TOGGLE_MUSIC_SPEED:
                 if (audioReady_ && bgmNormal_.frameCount > 0 && bgmSlowed_.frameCount > 0) {
                     if (useSlowedMusic_) {
@@ -1111,16 +1370,145 @@ void ChristmasGame::UpdateHouseExplore(float dt) {
         }
     }
 
-    // Direct mouse click on the living room Christmas tree
-    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(vMouse_, HOUSE_TREE_RECT)) {
-        if (activeSpotIndex_ == 0) {
-            PlayClick(1.05f);
-            hasOpenedTreeOnce_ = true;
-            bubbleTimer_ = 0.0f;
-            state_ = GameState::TREE_DECORATE;
+    // Direct mouse click on the living room Christmas tree or wall clocks
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        if (CheckCollisionPointRec(vMouse_, HOUSE_TREE_RECT)) {
+            if (activeSpotIndex_ == 0) {
+                PlayClick(1.05f);
+                hasOpenedTreeOnce_ = true;
+                bubbleTimer_ = 0.0f;
+                state_ = GameState::TREE_DECORATE;
+            } else {
+                PlayClick(0.9f);
+                ShowBubble("Preciso chegar mais perto da árvore!", 2.4f);
+            }
+        } else if (CheckCollisionPointRec(vMouse_, HOUSE_CLOCK_LIVING_RECT) ||
+                   CheckCollisionPointRec(vMouse_, HOUSE_CLOCK_KITCHEN_RECT)) {
+            bool nearClock = (activeSpotIndex_ >= 0 &&
+                              interactiveSpots_[activeSpotIndex_].action == InteractiveSpot::Action::OPEN_CLOCK);
+            if (nearClock) {
+                PlayClick(1.05f);
+                if (GetDecorationScore() >= 20) {
+                    midnightPromptFocus_ = 0;
+                    bubbleTimer_ = 0.0f;
+                    state_ = GameState::MIDNIGHT_PROMPT;
+                } else {
+                    ShowBubble("Ainda falta enfeitar a árvore antes da meia-noite!", 3.2f);
+                }
+            } else {
+                PlayClick(0.9f);
+                ShowBubble("Preciso chegar mais perto do relógio!", 2.4f);
+            }
+        }
+    }
+}
+
+void ChristmasGame::UpdateMidnightPrompt(float /*dt*/) {
+    if (IsKeyPressed(KEY_ESCAPE)) {
+        PlayClick(0.92f);
+        state_ = GameState::HOUSE_EXPLORE;
+        return;
+    }
+    if (IsKeyPressed(KEY_LEFT) || IsKeyPressed(KEY_RIGHT) || IsKeyPressed(KEY_A) || IsKeyPressed(KEY_D)) {
+        midnightPromptFocus_ = 1 - midnightPromptFocus_;
+        PlayClick(1.06f);
+    }
+    if (CheckCollisionPointRec(vMouse_, MIDNIGHT_BTN_YES)) midnightPromptFocus_ = 0;
+    if (CheckCollisionPointRec(vMouse_, MIDNIGHT_BTN_NO))  midnightPromptFocus_ = 1;
+
+    auto confirm = [this](int choice) {
+        if (choice == 0) {
+            PlayClick(1.1f);
+            StartMidnightCutscene();
         } else {
-            PlayClick(0.9f);
-            ShowBubble("Preciso chegar mais perto da árvore!", 2.4f);
+            PlayClick(0.92f);
+            state_ = GameState::HOUSE_EXPLORE;
+        }
+    };
+
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        if (CheckCollisionPointRec(vMouse_, MIDNIGHT_BTN_YES)) { confirm(0); return; }
+        if (CheckCollisionPointRec(vMouse_, MIDNIGHT_BTN_NO))  { confirm(1); return; }
+    }
+    if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE) || IsKeyPressed(KEY_E)) {
+        confirm(midnightPromptFocus_);
+    }
+}
+
+void ChristmasGame::UpdateMidnightCutscene(float dt) {
+    cutsceneTime_ += dt;
+
+    // 3 warm midnight clock chimes at 1.4s, 2.5s, 3.6s
+    const float chimeTimes[3] = {1.4f, 2.5f, 3.6f};
+    if (cutsceneChimesPlayed_ < 3 && cutsceneTime_ >= chimeTimes[cutsceneChimesPlayed_]) {
+        PlayClockChime(cutsceneChimesPlayed_ == 2 ? 1.05f : 1.0f);
+        ++cutsceneChimesPlayed_;
+    }
+
+    // Light switch click right as house lights turn OFF
+    if (!cutsceneLightsClicked_ && cutsceneTime_ >= 1.65f) {
+        cutsceneLightsClicked_ = true;
+        PlayClick(0.76f);
+    }
+
+    // Sleigh bells ring as Santa approaches the snowy moonlit window
+    if (!cutsceneSleighBellsPlayed_ && cutsceneTime_ >= 7.5f) {
+        cutsceneSleighBellsPlayed_ = true;
+        PlaySleighBells();
+    }
+
+    // Spawn golden stardust trail behind Santa's sleigh during flyby (7.6s..13.2s)
+    if (cutsceneTime_ >= 7.6f && cutsceneTime_ <= 13.3f) {
+        float u = (cutsceneTime_ - 7.6f) / (13.3f - 7.6f);
+        Vector2 sleighPos = {
+            Lerp(32.0f, 198.0f, u),
+            150.0f - std::sin(u * PI) * 26.0f - u * 10.0f
+        };
+        if (GetRandomValue(0, 100) < 65) {
+            Particle p{};
+            p.pos = {sleighPos.x - 14.0f + float(GetRandomValue(-3, 2)),
+                     sleighPos.y + 3.0f + float(GetRandomValue(-2, 3))};
+            p.vel = {float(GetRandomValue(-10, -2)), float(GetRandomValue(2, 10))};
+            p.maxLife = float(GetRandomValue(55, 110)) * 0.01f;
+            p.life = p.maxLife;
+            p.size = 1.0f;
+            p.starShape = (GetRandomValue(0, 2) == 0);
+            p.color = (GetRandomValue(0, 1) == 0) ? Color{255, 236, 145, 240} : Color{255, 250, 220, 220};
+            sleighTrail_.push_back(p);
+        }
+    }
+
+    // Gentle festive sparkles around the glowing tree during finale
+    if (cutsceneTime_ >= 12.6f && GetRandomValue(0, 100) < 22) {
+        Vector2 sp{float(GetRandomValue(225, 385)), float(GetRandomValue(96, 305))};
+        Particle p{};
+        p.pos = sp;
+        p.vel = {float(GetRandomValue(-6, 6)), float(GetRandomValue(-20, -8))};
+        p.maxLife = 1.2f;
+        p.life = p.maxLife;
+        p.size = 1.0f;
+        p.starShape = true;
+        p.color = Color{255, 236, 145, 235};
+        sparkles_.push_back(p);
+    }
+
+    // Allow skipping with ESC anytime, replaying with R, or finishing once Santa has passed
+    if (IsKeyPressed(KEY_ESCAPE)) {
+        PlayClick(0.92f);
+        EndMidnightCutscene();
+        return;
+    }
+    if (cutsceneTime_ >= 12.8f) {
+        if (IsKeyPressed(KEY_R)) {
+            PlayClick(1.08f);
+            StartMidnightCutscene();
+            return;
+        }
+        if (IsKeyPressed(KEY_E) || IsKeyPressed(KEY_SPACE) || IsKeyPressed(KEY_ENTER) ||
+            IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            PlayClick(1.0f);
+            EndMidnightCutscene();
+            return;
         }
     }
 }
@@ -1133,6 +1521,9 @@ void ChristmasGame::UpdateTreeDecorate(float /*dt*/) {
         draggingPlacedIndex_ = -1;
         SaveTreeState();
         state_ = GameState::HOUSE_EXPLORE;
+        if (GetDecorationScore() >= 20 && !hasSeenMidnightOnce_) {
+            ShowBubble("Árvore linda! Posso ir até o relógio esperar a meia-noite!", 4.2f);
+        }
         return;
     }
 
@@ -1270,6 +1661,9 @@ void ChristmasGame::UpdateTreeDecorate(float /*dt*/) {
             PlayClick(0.95f);
             SaveTreeState();
             state_ = GameState::HOUSE_EXPLORE;
+            if (GetDecorationScore() >= 20 && !hasSeenMidnightOnce_) {
+                ShowBubble("Árvore linda! Posso ir até o relógio esperar a meia-noite!", 4.2f);
+            }
             return;
         }
 
@@ -1444,6 +1838,14 @@ void ChristmasGame::RenderCanvas() {
             DrawRectangle(0, 0, VIRTUAL_WIDTH, VIRTUAL_HEIGHT, Color{0, 0, 0, 115});
             DrawTreeDecorateCanvas();
             break;
+        case GameState::MIDNIGHT_PROMPT:
+            DrawHouseExploreCanvas();
+            DrawRectangle(0, 0, VIRTUAL_WIDTH, VIRTUAL_HEIGHT, Color{0, 0, 0, 130});
+            DrawMidnightPromptCanvas();
+            break;
+        case GameState::MIDNIGHT_CUTSCENE:
+            DrawMidnightCutsceneCanvas();
+            break;
     }
 
     // Draw celebratory/placement sparkles on top of canvas
@@ -1585,13 +1987,357 @@ void ChristmasGame::DrawHouseExploreCanvas() {
     Rectangle src{float(col * 32), float(row * 32), 32.0f, 32.0f};
     DrawTextureRec(texPlayer_, src, {std::round(playerPos_.x), std::round(playerPos_.y)}, WHITE);
 
-    // Subtle floating golden star indicator above the Christmas tree if player hasn't decorated yet
-    if (state_ == GameState::HOUSE_EXPLORE && score == 0) {
-        float bob = std::sin(globalTime_ * 4.5f) * 2.5f;
-        int sx = 316;
-        int sy = static_cast<int>(33.0f + bob);
-        DrawRectangle(sx - 2, sy, 5, 1, Color{255, 235, 120, 230});
-        DrawRectangle(sx, sy - 2, 1, 5, Color{255, 235, 120, 230});
+    // Subtle floating golden star indicator above the Christmas tree if not decorated yet,
+    // or above the wall clocks once the tree is decorated and ready for midnight!
+    if (state_ == GameState::HOUSE_EXPLORE) {
+        if (score < 20) {
+            float bob = std::sin(globalTime_ * 4.5f) * 2.5f;
+            int sx = 316;
+            int sy = static_cast<int>(33.0f + bob);
+            DrawRectangle(sx - 2, sy, 5, 1, Color{255, 235, 120, 230});
+            DrawRectangle(sx, sy - 2, 1, 5, Color{255, 235, 120, 230});
+        } else if (!hasSeenMidnightOnce_) {
+            float pulse = 0.55f + 0.45f * std::sin(globalTime_ * 5.0f);
+            Color c = Fade(Color{255, 236, 135, 255}, pulse);
+            // Sparkle above living room wall clock & kitchen wall clock
+            DrawRectangle(421, 41, 5, 1, c);
+            DrawRectangle(423, 39, 1, 5, c);
+            DrawRectangle(65, 41, 5, 1, c);
+            DrawRectangle(67, 39, 1, 5, c);
+        }
+    }
+}
+
+void ChristmasGame::DrawMidnightPromptCanvas() {
+    // Cozy burgundy & gold pixel-art dialog matching Pause/Settings panels
+    Rectangle r = MIDNIGHT_PANEL_RECT;
+    DrawRectangleRounded({r.x - 2, r.y - 2, r.width + 4, r.height + 4}, 0.12f, 6, Color{24, 8, 8, 255});
+    DrawRectangleRounded(r, 0.12f, 6, Color{83, 29, 25, 255});
+    DrawRectangleRoundedLinesEx(r, 0.12f, 6, 2.0f, Color{219, 167, 125, 255});
+    DrawRectangleRoundedLinesEx({r.x + 3, r.y + 3, r.width - 6, r.height - 6}, 0.10f, 6, 1.0f, Color{138, 62, 48, 200});
+
+    // Little holly & bow accent on top border
+    DrawCircle(233, 118, 4.0f, Color{48, 102, 42, 255});
+    DrawCircle(247, 118, 4.0f, Color{48, 102, 42, 255});
+    DrawCircle(240, 118, 4.0f, Color{196, 46, 42, 255});
+    DrawPixel(239, 117, Color{255, 160, 140, 255});
+
+    // Cute pixel-art wall clock showing 23:58 right inside the dialog
+    const int cx = 240;
+    const int cy = 166;
+    DrawCircle(cx, cy, 18.0f, Color{44, 18, 14, 255});
+    DrawCircle(cx, cy, 16.0f, Color{219, 167, 125, 255});
+    DrawCircle(cx, cy, 13.0f, Color{250, 236, 208, 255});
+    // 12, 3, 6, 9 tick marks
+    DrawRectangle(cx - 1, cy - 11, 2, 2, Color{83, 29, 25, 255});
+    DrawRectangle(cx + 9, cy - 1, 2, 2, Color{83, 29, 25, 255});
+    DrawRectangle(cx - 1, cy + 9, 2, 2, Color{83, 29, 25, 255});
+    DrawRectangle(cx - 11, cy - 1, 2, 2, Color{83, 29, 25, 255});
+    // Hands almost at midnight (23:58) with subtle ticking motion
+    float tick = std::sin(globalTime_ * 4.0f) * 0.05f;
+    DrawLine(cx, cy, cx - 2, cy - 7, Color{60, 20, 18, 255});
+    DrawLine(cx, cy, static_cast<int>(cx - 3 + tick * 6.0f), cy - 10, Color{178, 36, 36, 255});
+    DrawRectangle(cx - 1, cy - 1, 2, 2, Color{44, 18, 14, 255});
+
+    // Two cozy buttons
+    auto drawBtn = [this](Rectangle b, bool focused, bool primary) {
+        Color fill = primary ? Color{219, 167, 118, 255} : Color{122, 54, 46, 255};
+        Color hov  = primary ? Color{240, 192, 138, 255} : Color{150, 70, 58, 255};
+        DrawRectangleRounded(b, 0.38f, 6, focused ? hov : fill);
+        DrawRectangleRoundedLinesEx(b, 0.38f, 6, 1.5f,
+                                    focused ? Color{255, 238, 155, 255} : Color{44, 16, 14, 255});
+    };
+    drawBtn(MIDNIGHT_BTN_YES, midnightPromptFocus_ == 0, true);
+    drawBtn(MIDNIGHT_BTN_NO,  midnightPromptFocus_ == 1, false);
+}
+
+void ChristmasGame::DrawSantaSleighPixelArt(Vector2 pos, float animTime) const {
+    // Crisp 1px pixel-art Santa in red sleigh + gift sack + 2 galloping reindeer (Rudolph in front!)
+    int sx = static_cast<int>(std::round(pos.x));
+    int sy = static_cast<int>(std::round(pos.y));
+    int gallop = (static_cast<int>(animTime * 9.0f) % 2);
+
+    const Color gold      = {245, 206, 108, 255};
+    const Color redCoat   = {208,  42,  46, 255};
+    const Color darkRed   = {142,  24,  30, 255};
+    const Color whiteFur  = {250, 248, 245, 255};
+    const Color sackBrown = {148,  98,  52, 255};
+    const Color deerBrown = {124,  76,  42, 255};
+    const Color deerDark  = { 76,  44,  24, 255};
+    const Color antlerCol = {196, 158, 106, 255};
+
+    // --- 1. Sleigh runners (curved golden ski) ---
+    DrawRectangle(sx - 13, sy + 6, 15, 1, gold);
+    DrawPixel(sx + 2, sy + 5, gold);
+    DrawPixel(sx + 3, sy + 4, gold);
+    DrawPixel(sx - 10, sy + 5, gold);
+    DrawPixel(sx - 3, sy + 5, gold);
+
+    // --- 2. Sleigh body ---
+    DrawRectangle(sx - 12, sy + 1, 13, 4, redCoat);
+    DrawRectangle(sx - 12, sy + 4, 13, 1, darkRed);
+    DrawRectangle(sx - 13, sy, 2, 4, darkRed);     // curved high back
+    DrawRectangle(sx - 12, sy + 1, 13, 1, gold);   // golden rim trim
+    DrawPixel(sx + 1, sy + 2, redCoat);            // sleigh nose
+
+    // --- 3. Bulging gift sack behind Santa ---
+    DrawRectangle(sx - 11, sy - 4, 5, 5, sackBrown);
+    DrawPixel(sx - 10, sy - 5, Color{92, 198, 118, 255}); // green gift peeking out
+    DrawPixel(sx - 8, sy - 5, Color{255, 214, 96, 255});  // gold gift peeking out
+
+    // --- 4. Santa Claus sitting & waving ---
+    DrawRectangle(sx - 5, sy - 3, 4, 4, redCoat);   // torso
+    DrawRectangle(sx - 4, sy - 5, 3, 2, whiteFur);  // fluffy white beard
+    DrawPixel(sx - 2, sy - 5, Color{252, 212, 184, 255}); // cheek
+    DrawRectangle(sx - 5, sy - 7, 4, 2, redCoat);   // Santa hat
+    DrawPixel(sx - 6, sy - 6, whiteFur);            // hat pom-pom
+    DrawRectangle(sx - 5, sy - 6, 4, 1, whiteFur);  // hat brim
+    // Waving arm
+    int waveY = (static_cast<int>(animTime * 6.0f) % 2 == 0) ? -4 : -3;
+    DrawPixel(sx - 1, sy + waveY, redCoat);
+    DrawPixel(sx, sy + waveY - 1, whiteFur);
+
+    // --- 5. Golden reins connecting sleigh to reindeer ---
+    DrawLine(sx + 1, sy + 1, sx + 22, sy - 1, Fade(gold, 0.78f));
+
+    // --- 6. Two galloping reindeer (rear deer + Rudolph in front!) ---
+    auto drawReindeer = [&](int rx, int ry, int phase, bool rudolph) {
+        int dy = (phase == 0) ? 0 : -1;
+        ry += dy;
+        // Body & tail
+        DrawRectangle(rx - 4, ry, 7, 3, deerBrown);
+        DrawRectangle(rx - 4, ry + 2, 7, 1, deerDark);
+        DrawPixel(rx - 5, ry, whiteFur); // cute tail
+        // Neck & head
+        DrawRectangle(rx + 2, ry - 3, 2, 3, deerBrown);
+        DrawRectangle(rx + 3, ry - 4, 3, 2, deerBrown);
+        // Antlers
+        DrawPixel(rx + 2, ry - 5, antlerCol);
+        DrawPixel(rx + 1, ry - 6, antlerCol);
+        DrawPixel(rx + 3, ry - 6, antlerCol);
+        // Galloping legs
+        if (phase == 0) {
+            DrawLine(rx - 3, ry + 3, rx - 5, ry + 5, deerDark);
+            DrawLine(rx + 2, ry + 3, rx + 4, ry + 5, deerDark);
+        } else {
+            DrawLine(rx - 3, ry + 3, rx - 2, ry + 5, deerDark);
+            DrawLine(rx + 2, ry + 3, rx + 1, ry + 5, deerDark);
+        }
+        // Rudolph's bright glowing red nose!
+        if (rudolph) {
+            float glow = 0.55f + 0.35f * std::sin(animTime * 10.0f);
+            DrawCircleGradient(rx + 6, ry - 3, 5.0f, Fade(Color{255, 65, 65, 255}, glow), Fade(RED, 0.0f));
+            DrawPixel(rx + 6, ry - 3, Color{255, 70, 70, 255});
+        }
+    };
+
+    drawReindeer(sx + 13, sy, gallop, false);
+    drawReindeer(sx + 25, sy - 1, 1 - gallop, true);
+}
+
+void ChristmasGame::DrawMidnightCutsceneCanvas() {
+    // =========================================================================
+    // ACT 1 (0.0s .. 6.2s): Wide house — lights turn OFF, ONLY Christmas lights blink!
+    // =========================================================================
+    if (cutsceneTime_ < 6.2f) {
+        float nightFactor = Clamp((cutsceneTime_ - 1.65f) / 1.15f, 0.0f, 1.0f);
+        // Smoothly darken house tint from bright daylight to deep cozy midnight
+        auto lerpU8 = [](int a, int b, float t) -> unsigned char {
+            return static_cast<unsigned char>(std::round(a + (b - a) * t));
+        };
+        Color houseTint{
+            lerpU8(255, 34, nightFactor),
+            lerpU8(255, 38, nightFactor),
+            lerpU8(255, 68, nightFactor),
+            255
+        };
+
+        DrawTexture(texHouse_, 0, 0, houseTint);
+        DrawTexture(texHouseDeco_[houseDecoFrame_], 0, 0, houseTint);
+
+        // Subtle midnight-blue moonlight filtering softly through the house windows
+        if (nightFactor > 0.1f) {
+            Color moonCore = Fade(Color{110, 155, 245, 255}, nightFactor * 0.24f);
+            Color moonEdge = Fade(Color{110, 155, 245, 255}, 0.0f);
+            DrawCircleGradient(114, 62, 32.0f, moonCore, moonEdge);  // kitchen window
+            DrawCircleGradient(260, 62, 30.0f, moonCore, moonEdge);  // living room window
+            DrawCircleGradient(402, 62, 18.0f, moonCore, moonEdge);  // living room small window
+        }
+
+        // Draw the little girl standing in the living room watching the lights
+        DrawEllipse(static_cast<int>(playerPos_.x + 16), static_cast<int>(playerPos_.y + 29), 7.0f, 3.0f, Color{0, 0, 0, 85});
+        Rectangle pSrc{0.0f, float(static_cast<int>(Direction::UP) * 32), 32.0f, 32.0f};
+        DrawTextureRec(texPlayer_, pSrc, {std::round(playerPos_.x), std::round(playerPos_.y)}, houseTint);
+
+        // CHRISTMAS LIGHTS ONLY LAYER — shines brightly & blinks while house lights are OFF!
+        if (nightFactor > 0.05f) {
+            // Warm glowing pools around every festive light cluster
+            float blinkA = 0.65f + 0.35f * std::sin(globalTime_ * 5.0f);
+            float blinkB = 0.65f + 0.35f * std::sin(globalTime_ * 5.0f + 2.1f);
+            float candleFlicker = 0.78f + 0.22f * std::sin(globalTime_ * 11.5f);
+
+            Color treeCol = (activeLightIndex_ >= 0) ? lights_[activeLightIndex_].accentColor
+                                                     : Color{255, 224, 118, 255};
+            // Christmas tree warm radiance
+            DrawCircleGradient(314, 74, 44.0f, Fade(treeCol, 0.36f * nightFactor * blinkA), Fade(treeCol, 0.0f));
+            DrawCircleGradient(314, 48, 22.0f, Fade(Color{255, 240, 150, 255}, 0.45f * nightFactor * blinkB), Fade(GOLD, 0.0f));
+
+            // Coffee table candles warm flickering glow
+            DrawCircleGradient(259, 114, 24.0f, Fade(Color{255, 185, 92, 255}, 0.36f * nightFactor * candleFlicker),
+                               Fade(ORANGE, 0.0f));
+
+            // Kitchen counter fairy lights blinking glow
+            DrawCircleGradient(76, 94, 20.0f, Fade(Color{255, 130, 110, 255}, 0.26f * nightFactor * blinkA), Fade(RED, 0.0f));
+            DrawCircleGradient(128, 94, 20.0f, Fade(Color{110, 225, 255, 255}, 0.26f * nightFactor * blinkB), Fade(SKYBLUE, 0.0f));
+
+            // Bedroom fairy lights blinking glow
+            DrawCircleGradient(342, 214, 18.0f, Fade(Color{255, 220, 120, 255}, 0.24f * nightFactor * blinkB), Fade(GOLD, 0.0f));
+            DrawCircleGradient(414, 214, 18.0f, Fade(Color{140, 235, 165, 255}, 0.24f * nightFactor * blinkA), Fade(GREEN, 0.0f));
+
+            // Crisp un-darkened Christmas light pixels directly from 32_00..03!
+            DrawTexture(texHouseLightsOnly_[houseDecoFrame_], 0, 0, Fade(WHITE, nightFactor));
+        }
+
+        // Crossfade out to black at end of Act 1 (5.4s .. 6.2s)
+        if (cutsceneTime_ > 5.4f) {
+            float fadeOut = Clamp((cutsceneTime_ - 5.4f) / 0.8f, 0.0f, 1.0f);
+            DrawRectangle(0, 0, VIRTUAL_WIDTH, VIRTUAL_HEIGHT, Fade(BLACK, fadeOut));
+        }
+        return;
+    }
+
+    // =========================================================================
+    // ACT 2 (6.2s+): Cozy darkened living room + big window + Santa's Sleigh!
+    // =========================================================================
+    const float act2Time = cutsceneTime_ - 6.2f;
+    ClearBackground(Color{8, 10, 20, 255});
+
+    // 1. BEHIND THE BIG LIVING ROOM WINDOW (x=72..162, y=94..216): Night sky, moon, snow & Santa!
+    BeginScissorMode(72, 94, 90, 122);
+    DrawRectangleGradientV(72, 94, 90, 122, Color{8, 14, 38, 255}, Color{24, 44, 92, 255});
+
+    // Distant twinkling stars outside window
+    static constexpr int starPos[14][2] = {
+        {82, 106}, {96, 114}, {114, 104}, {148, 106}, {86, 134}, {104, 142},
+        {122, 152}, {146, 156}, {90, 170}, {110, 180}, {136, 174}, {150, 184},
+        {84, 190}, {126, 118}
+    };
+    for (int i = 0; i < 14; ++i) {
+        float tw = 0.4f + 0.6f * std::sin(globalTime_ * 3.2f + float(i) * 1.3f);
+        DrawPixel(starPos[i][0], starPos[i][1], Fade(Color{245, 248, 255, 255}, tw));
+    }
+
+    // Luminous full winter moon nestled in the upper-right window pane
+    const int moonX = 136;
+    const int moonY = 126;
+    DrawCircleGradient(moonX, moonY, 26.0f, Color{225, 232, 255, 70}, Color{24, 44, 92, 0});
+    DrawCircle(moonX, moonY, 11.0f, Color{252, 245, 212, 255});
+    DrawCircle(moonX - 3, moonY - 2, 2.0f, Color{234, 224, 186, 255});
+    DrawCircle(moonX + 4, moonY + 3, 2.5f, Color{234, 224, 186, 255});
+    DrawPixel(moonX + 1, moonY - 5, Color{234, 224, 186, 255});
+
+    // Distant snowy pine hills silhouette along bottom of window panes
+    DrawRectangle(72, 202, 90, 14, Color{14, 24, 52, 255});
+    DrawTriangle({76, 204}, {98, 204}, {87, 188}, Color{12, 22, 46, 255});
+    DrawTriangle({94, 204}, {120, 204}, {107, 184}, Color{16, 28, 56, 255});
+    DrawTriangle({122, 204}, {152, 204}, {137, 186}, Color{12, 22, 46, 255});
+
+    // Gently drifting snowflakes outside the window glass
+    for (const auto& w : windowSnow_) {
+        DrawRectangle(static_cast<int>(w.pos.x), static_cast<int>(w.pos.y),
+                      static_cast<int>(w.size), static_cast<int>(w.size), w.color);
+    }
+
+    // Santa's magical golden stardust trail behind the window
+    for (const auto& t : sleighTrail_) {
+        float a = Clamp(t.life / std::max(0.01f, t.maxLife), 0.0f, 1.0f);
+        int tx = static_cast<int>(std::round(t.pos.x));
+        int ty = static_cast<int>(std::round(t.pos.y));
+        Color tc = Fade(t.color, a);
+        if (t.starShape) {
+            DrawRectangle(tx - 1, ty, 3, 1, tc);
+            DrawRectangle(tx, ty - 1, 1, 3, tc);
+        } else {
+            DrawPixel(tx, ty, tc);
+        }
+    }
+
+    // PAPAI NOEL NO TRENÓ flying gracefully across the moonlit window (7.6s .. 13.3s)!
+    if (cutsceneTime_ >= 7.6f && cutsceneTime_ <= 13.4f) {
+        float u = (cutsceneTime_ - 7.6f) / (13.3f - 7.6f);
+        Vector2 sleighPos = {
+            Lerp(32.0f, 198.0f, u),
+            150.0f - std::sin(u * PI) * 26.0f - u * 10.0f
+        };
+        DrawSantaSleighPixelArt(sleighPos, cutsceneTime_);
+    }
+    EndScissorMode();
+
+    // 2. FOREGROUND DARKENED LIVING ROOM WITH WINDOW CUTOUT (occludes Santa behind mullions & garland!)
+    const Color darkRoomTint{68, 72, 108, 255};
+    DrawTexture(texTreeRoomWindowCutout_, 0, 0, darkRoomTint);
+
+    // Subtle cool moonlight spill from the window onto the dark armchair & floorboards
+    DrawTriangle({78, 210}, {56, 345}, {195, 345}, Color{130, 170, 240, 20});
+    DrawTriangle({78, 210}, {195, 345}, {152, 210}, Color{130, 170, 240, 20});
+
+    // 3. THE PLAYER'S OWN DECORATED CHRISTMAS TREE GLOWING IN THE DARK ROOM!
+    int lightIdx = (activeLightIndex_ >= 0 && activeLightIndex_ < 6) ? activeLightIndex_ : 0;
+    Color treeGlowCol = lights_[lightIdx].accentColor;
+    float treePulse = 0.28f + 0.08f * std::sin(globalTime_ * 3.4f);
+    DrawCircleGradient(304, 215, 118.0f, Fade(treeGlowCol, treePulse), Fade(treeGlowCol, 0.0f));
+
+    // Active string lights (always lit during midnight cutscene — uses player's choice or multicolor default!)
+    {
+        const auto& light = lights_[lightIdx];
+        Rectangle treeLightsSrc{184.0f, 0.0f, float(VIRTUAL_WIDTH - 184), float(VIRTUAL_HEIGHT)};
+        DrawTextureRec(light.tex, treeLightsSrc, {184.0f, 0.0f}, WHITE);
+
+        for (const auto& b : light.bulbs) {
+            float tw = 0.5f + 0.5f * std::sin(globalTime_ * 4.4f + b.phase);
+            float a = 0.22f + tw * 0.58f;
+            DrawCircleGradient(static_cast<int>(b.pos.x), static_cast<int>(b.pos.y),
+                               9.0f, Fade(b.color, a), Fade(b.color, 0.0f));
+        }
+    }
+
+    // Placed ornaments softly illuminated by the Christmas lights
+    const Color ornamentNightTint{232, 224, 218, 255};
+    for (const auto& o : placedOrnaments_) {
+        const Texture2D& tex = GetCategoryTexture(o.category);
+        const auto& rects = GetCategoryRects(o.category);
+        Rectangle src = rects[o.variant];
+        float sway = (o.category == DecoCategory::ESTRELAS) ? 0.0f : std::sin(globalTime_ * 1.8f + o.swayPhase) * 1.8f;
+        Rectangle dst{o.pos.x, o.pos.y, src.width, src.height};
+        Vector2 origin{dst.width * 0.5f, dst.height * 0.5f};
+
+        if (o.category == DecoCategory::ESTRELAS) {
+            float glow = 0.42f + 0.16f * std::sin(globalTime_ * 4.2f);
+            DrawCircleGradient(static_cast<int>(o.pos.x), static_cast<int>(o.pos.y),
+                               26.0f, Fade(Color{255, 236, 130, 255}, glow), Fade(GOLD, 0.0f));
+            DrawTexturePro(tex, src, dst, origin, 0.0f, WHITE);
+        } else {
+            DrawTexturePro(tex, src, dst, origin, sway, ornamentNightTint);
+        }
+    }
+
+    // Y-sorted presents softly lit under the tree
+    const Color presentNightTint{178, 174, 192, 255};
+    for (int k = 0; k < 8; ++k) {
+        int idx = presentDrawOrder_[k];
+        if (!presentEnabled_[idx]) continue;
+        const auto& p = presents_[idx];
+        DrawTextureRec(p.tex, p.sceneRect, {p.sceneRect.x, p.sceneRect.y}, presentNightTint);
+    }
+
+    // Clean cinema border frame around arvore.png (x=54..439, y=62..368)
+    DrawRectangleLinesEx({53, 61, 387, 308}, 2.0f, Color{42, 46, 72, 255});
+    DrawRectangleLinesEx({51, 59, 391, 312}, 1.0f, Color{180, 146, 102, 180});
+
+    // Smooth fade-in from black at the start of Act 2 (0.0s .. 0.8s)
+    if (act2Time < 0.8f) {
+        float fadeIn = 1.0f - Clamp(act2Time / 0.8f, 0.0f, 1.0f);
+        DrawRectangle(0, 0, VIRTUAL_WIDTH, VIRTUAL_HEIGHT, Fade(BLACK, fadeIn));
     }
 }
 
@@ -1826,8 +2572,62 @@ void ChristmasGame::RenderScreenOverlay(const ViewportTransform& vp) {
         case GameState::TREE_DECORATE:
             DrawTreeOverlay(vp);
             break;
+        case GameState::MIDNIGHT_PROMPT:
+            DrawMidnightPromptOverlay(vp);
+            break;
+        case GameState::MIDNIGHT_CUTSCENE:
+            DrawMidnightCutsceneOverlay(vp);
+            break;
         case GameState::PAUSE_MENU:
             break;
+    }
+}
+
+void ChristmasGame::DrawMidnightPromptOverlay(const ViewportTransform& vp) {
+    DrawCrispText(vp, "Quase Meia-Noite", 240.0f, 128.0f, 9.5f, Color{255, 232, 152, 255}, true, true);
+    DrawCrispText(vp, "A árvore está pronta!", 240.0f, 194.0f, 8.0f, Color{250, 238, 220, 255}, true, true);
+    DrawCrispText(vp, "Deseja esperar até a meia-noite?", 240.0f, 210.0f, 7.6f, Color{238, 212, 186, 245}, true, true);
+
+    DrawCrispText(vp, "Esperar (00:00)", MIDNIGHT_BTN_YES.x + MIDNIGHT_BTN_YES.width * 0.5f,
+                  MIDNIGHT_BTN_YES.y + 8.5f, 7.6f, Color{54, 18, 16, 255}, true, false);
+    DrawCrispText(vp, "Ainda não", MIDNIGHT_BTN_NO.x + MIDNIGHT_BTN_NO.width * 0.5f,
+                  MIDNIGHT_BTN_NO.y + 8.5f, 7.6f, Color{250, 232, 215, 255}, true, true);
+}
+
+void ChristmasGame::DrawMidnightCutsceneOverlay(const ViewportTransform& vp) {
+    // Act 1 clock & poetic caption
+    if (cutsceneTime_ < 6.2f) {
+        const char* clockStr = (cutsceneTime_ < 0.7f) ? "23:58"
+                             : (cutsceneTime_ < 1.4f) ? "23:59"
+                                                      : "00:00";
+        Color clkCol = (cutsceneTime_ >= 1.4f) ? Color{255, 236, 138, 255} : Color{235, 224, 210, 245};
+        DrawCrispText(vp, clockStr, VIRTUAL_WIDTH * 0.5f, 9.0f, 10.5f, clkCol, true, true);
+
+        if (cutsceneTime_ >= 2.1f && cutsceneTime_ < 5.5f) {
+            float a = Clamp((cutsceneTime_ - 2.1f) / 0.6f, 0.0f, 1.0f) *
+                      Clamp((5.5f - cutsceneTime_) / 0.5f, 0.0f, 1.0f);
+            DrawCrispText(vp, "Meia-noite... As luzes se apagam e só o Natal brilha.",
+                          VIRTUAL_WIDTH * 0.5f, 386.0f, 7.8f, Fade(Color{245, 236, 210, 255}, a), true, true);
+        }
+        return;
+    }
+
+    // Act 2 poetic caption & finale banner
+    if (cutsceneTime_ >= 7.6f && cutsceneTime_ < 12.6f) {
+        float a = Clamp((cutsceneTime_ - 7.6f) / 0.7f, 0.0f, 1.0f) *
+                  Clamp((12.6f - cutsceneTime_) / 0.7f, 0.0f, 1.0f);
+        DrawCrispText(vp, "Olhe pela janela... É o Papai Noel!",
+                      VIRTUAL_WIDTH * 0.5f, 382.0f, 8.4f, Fade(Color{255, 240, 185, 255}, a), true, true);
+    }
+
+    if (cutsceneTime_ >= 12.6f) {
+        float a = Clamp((cutsceneTime_ - 12.6f) / 0.9f, 0.0f, 1.0f);
+        DrawCrispText(vp, "Ho, ho, ho! Feliz Natal!",
+                      VIRTUAL_WIDTH * 0.5f, 22.0f, 12.0f, Fade(Color{255, 232, 132, 255}, a), true, true);
+        DrawCrispText(vp, "[E / Espaço / Clique] Voltar para a casa   |   [R] Rever cena",
+                      VIRTUAL_WIDTH * 0.5f, 383.0f, 7.4f, Fade(Color{225, 232, 245, 235}, a), true, true);
+    } else {
+        DrawCrispText(vp, "[ESC] Pular", VIRTUAL_WIDTH - 46.0f, 390.0f, 6.6f, Color{165, 175, 200, 155}, true, true);
     }
 }
 
@@ -1952,6 +2752,28 @@ void ChristmasGame::SetStateForVerify(GameState state) {
         playerDir_ = Direction::UP;
         activeSpotIndex_ = 0;
         ShowBubble("Que árvore linda! Hora de enfeitar!", 5.0f);
+    }
+}
+
+void ChristmasGame::SetCutsceneTimeForVerify(float t) {
+    state_ = GameState::MIDNIGHT_CUTSCENE;
+    fadeAlpha_ = 0.0f;
+    hasPendingTransition_ = false;
+    cutsceneTime_ = t;
+    houseDecoFrame_ = 2; // glowing fairy lights frame
+    playerPos_ = {300.0f, 114.0f};
+    playerDir_ = Direction::UP;
+    sleighTrail_.clear();
+    if (t >= 7.6f && t <= 13.4f) {
+        // Populate gentle stardust behind Santa for still screenshot verification
+        float u = (t - 7.6f) / (13.3f - 7.6f);
+        for (int i = 1; i <= 14; ++i) {
+            float uu = std::max(0.0f, u - float(i) * 0.018f);
+            Vector2 sp{Lerp(32.0f, 198.0f, uu) - 12.0f,
+                       150.0f - std::sin(uu * PI) * 26.0f - uu * 10.0f + 3.0f};
+            sleighTrail_.push_back({sp, {0, 0}, 1.0f - i * 0.06f, 1.0f, 1.0f,
+                                    Color{255, 236, 145, 230}, (i % 3 == 0)});
+        }
     }
 }
 

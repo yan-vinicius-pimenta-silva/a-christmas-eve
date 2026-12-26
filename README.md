@@ -49,6 +49,18 @@
       <sub>🎁 <b>8 Caixas de Presentes</b> — Ordenação automática em profundidade (Y-sort) com animação ao colocar sob a árvore.</sub>
     </td>
   </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/cutscene_house_dark.png" alt="Meia-noite com as luzes da casa apagadas" width="100%" />
+      <br />
+      <sub>🕰️ <b>Meia-Noite na Casa</b> — Ao esperar no relógio, as luzes da casa se apagam e apenas as luzes de Natal, a árvore e as velas brilham.</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/cutscene_santa_window.png" alt="Papai Noel passando de trenó pela janela" width="100%" />
+      <br />
+      <sub>🎅 <b>Papai Noel na Janela</b> — Sua árvore decorada ilumina a sala escura enquanto o trenó com renas cruza a lua cheia lá fora!</sub>
+    </td>
+  </tr>
 </table>
 
 <details>
@@ -69,6 +81,7 @@
 | 👧 **Menininha Animada** | Movimentação suave em 8 direções (velocidade normalizada) com sprite sheet de 4 direções e balões de fala aconchegantes ao inspecionar objetos. |
 | 🎄 **Estúdio de Decoração** | **6 categorias** completas: 🪩 **Bolas** (6), 🎀 **Laços** (6), ⭐ **Estrelas** (2 com encaixe magnético no topo), 🔔 **Sinos** (6), 💡 **Luzes** (6) e 🎁 **Presentes** (8). |
 | 🖌️ **Controles Intuitivos** | Arraste do menu lateral direto para os galhos **ou** clique para carimbar; máscara real da silhueta da árvore, reposicionamento, remoção com botão direito, **Desfazer (`Ctrl+Z`)**, **Limpar** e **Pronto!** com chuva de brilhos. |
+| 🕰️ **Cutscene da Meia-Noite** | Depois de enfeitar a árvore, aproxime-se do **relógio da sala ou da cozinha** para esperar até **00:00**: badaladas tocam, as luzes da casa se apagam deixando apenas as luzes natalinas piscando, e **Papai Noel passa no trenó com renas** atrás dos vidros da janela ao som de sinos de trenó! |
 | 💾 **Salvamento Automático** | Sua árvore decorada é salva automaticamente em `save_tree.txt` e restaurada na próxima vez que abrir o jogo. |
 | 🎵 **Trilha Sonora & Vitrola** | Trilha *Snow Theme* em loop com controle independente de volume de música e efeitos (`click.wav`) — e você pode interagir com a **vitrola na sala** para alternar entre a versão normal e a versão *slowed*! |
 | 🖥️ **Pixel Art Nítido** | Renderização virtual fixa em `480×408` via `RenderTexture2D` com filtro *point* (vizinho mais próximo), janela redimensionável com *letterbox* e tela cheia (`F11`). |
@@ -81,7 +94,7 @@
 | Tecla / Ação | Função |
 | :--- | :--- |
 | `W A S D` ou `Setas` | Andar pela casa |
-| `E` / `Espaço` / `Enter` | Interagir com a árvore de Natal, vitrola, ceia, portas e objetos |
+| `E` / `Espaço` / `Enter` | Interagir com a árvore de Natal, **relógio (esperar a meia-noite)**, vitrola, ceia, portas e objetos |
 | `Clique esquerdo na árvore` | Abrir o estúdio de decoração (quando estiver perto) |
 | `ESC` ou `P` | Abrir o menu de pausa |
 | `F11` ou `Alt + Enter` | Alternar tela cheia |
